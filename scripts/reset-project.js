@@ -29,6 +29,48 @@ const exampleAssets = [
   "tabIcons",
 ];
 
+const movePath = async (sourcePath, destinationPath) => {
+  try {
+    await fs.promises.rename(sourcePath, destinationPath);
+  } catch (error) {
+    const canCopyInstead =
+      error.code === "EXDEV" ||
+      (process.platform === "win32" && ["EPERM", "EACCES"].includes(error.code));
+    if (!canCopyInstead) {
+      throw error;
+    }
+
+    if (fs.existsSync(destinationPath)) {
+      throw new Error(`Cannot move to ${destinationPath}: destination already exists.`);
+    }
+
+    try {
+      await fs.promises.cp(sourcePath, destinationPath, {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+      });
+    } catch (copyError) {
+      try {
+        await fs.promises.rm(destinationPath, { recursive: true, force: true });
+      } catch (cleanupError) {
+        throw new Error(
+          `Copy failed: ${copyError.message}. Partial destination cleanup failed: ${cleanupError.message}.`
+        );
+      }
+      throw new Error(`Could not copy ${sourcePath} to ${destinationPath}: ${copyError.message}`);
+    }
+
+    try {
+      await fs.promises.rm(sourcePath, { recursive: true });
+    } catch (removeError) {
+      throw new Error(
+        `Copied ${sourcePath} to ${destinationPath}, but could not remove the original: ${removeError.message}.`
+      );
+    }
+  }
+};
+
 const indexContent = `import { Text, View, StyleSheet } from "react-native";
 
 export default function Index() {
@@ -75,7 +117,7 @@ const moveDirectories = async (userInput) => {
       if (fs.existsSync(oldDirPath)) {
         if (userInput === "y") {
           const newDirPath = path.join(root, exampleDir, dir);
-          await fs.promises.rename(oldDirPath, newDirPath);
+          await movePath(oldDirPath, newDirPath);
           console.log(`➡️ /${dir} moved to /${exampleDir}/${dir}.`);
         } else {
           await fs.promises.rm(oldDirPath, { recursive: true, force: true });
@@ -92,7 +134,7 @@ const moveDirectories = async (userInput) => {
       if (fs.existsSync(assetPath)) {
         if (userInput === "y") {
           const newAssetPath = path.join(exampleDirPath, "assets/images", asset);
-          await fs.promises.rename(assetPath, newAssetPath);
+          await movePath(assetPath, newAssetPath);
           console.log(
             `➡️ /assets/images/${asset} moved to /${exampleDir}/assets/images/${asset}.`
           );
@@ -128,6 +170,7 @@ const moveDirectories = async (userInput) => {
     );
   } catch (error) {
     console.error(`❌ Error during script execution: ${error.message}`);
+    process.exitCode = 1;
   }
 };
 
